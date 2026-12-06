@@ -70,3 +70,7 @@ footer {
   color: #bbb;
   font-size: 0.875rem;
 }
+
+/* Home page pagination (issue #37) */
+.pagination .page-link { color: var(--cs-accent-dark); }
+.pagination .page-item.disabled .page-link { color: #999; }
