@@ -1,0 +1,18 @@
+{# Curse score badge and legend (issue #38), shared by every page so a given
+   address always gets the same badge. Thresholds come from app/routes.py. #}
+
+{% macro curse_badge(score) -%}
+  {%- if score is not none and score >= CURSED_AT -%}
+    <span class="badge badge-cursed">Cursed</span>
+  {%- elif score is not none and score >= AT_RISK_AT -%}
+    <span class="badge text-bg-warning">At risk</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro curse_legend() -%}
+  <span class="badge badge-cursed">Cursed</span> = curse score {{ CURSED_AT }}+,
+  <span class="badge text-bg-warning">At risk</span> = {{ AT_RISK_AT }} to {{ CURSED_AT }}.
+  The curse score is closures in the last 10 years &times; 365 &divide; the average
+  number of days a business lasted there. One closure with a one-year average
+  lifespan scores 1.0.
+{%- endmacro %}
