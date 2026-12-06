@@ -5,6 +5,29 @@ from .db import query
 
 bp = Blueprint("main", __name__)
 
+# Curse score badges (issue #38). curse_score comes from the curse_scores view
+# (004_curse_view.sql): closures in the last 10 years x 365 / average lifespan
+# in days. One closure with a one-year average lifespan scores 1.0.
+CURSED_AT = 3.0    # e.g. 3 closures averaging a year each, or 4 averaging 15 months
+AT_RISK_AT = 1.0   # about one closure a year
+
+
+@bp.app_context_processor
+def curse_thresholds():
+    """Make the thresholds available to every template, so the badges and the
+    explanation on each page always agree."""
+    return {"CURSED_AT": CURSED_AT, "AT_RISK_AT": AT_RISK_AT}
+
+
+def curse_scores_for(address_ids):
+    """Curse score for each of the given addresses, as {id: score}.
+    Filtering the view by id lets Postgres compute only these addresses."""
+    if not address_ids:
+        return {}
+    rows = query("SELECT id, curse_score FROM curse_scores WHERE id = ANY(%s)",
+                 (list(address_ids),))
+    return {r["id"]: r["curse_score"] for r in rows}
+
 
 PER_PAGE = 50
 
@@ -32,6 +55,10 @@ def index():
         LIMIT %(limit)s OFFSET %(offset)s
     """, {"limit": PER_PAGE, "offset": (page - 1) * PER_PAGE})
 
+    scores = curse_scores_for(a["id"] for a in addresses)
+    for a in addresses:
+        a["curse_score"] = scores.get(a["id"])
+
     return render_template("index.html", addresses=addresses, total=total,
                            page=page, last_page=last_page, per_page=PER_PAGE)
 
@@ -57,6 +84,9 @@ def search():
             ORDER BY street, unit
             LIMIT 50
         """, {"pattern": f"%{q}%"})
+    scores = curse_scores_for(r["id"] for r in results)
+    for r in results:
+        r["curse_score"] = scores.get(r["id"])
     return render_template("search.html", q=q, results=results)
 
 
@@ -82,6 +112,7 @@ def address_detail(address_id):
     if not rows:
         abort(404)
     address = rows[0]
+    address["curse_score"] = curse_scores_for([address_id]).get(address_id)
 
     # Oldest first, so the page reads like a timeline
     occupancies = query("""
