@@ -1,13 +1,13 @@
 {% extends "base.html" %}
+{% from "_curse.html" import curse_badge, curse_legend with context %}
 
 {% block title %}All Addresses · Cursed Storefronts{% endblock %}
 
 {% block content %}
 <h1 class="mb-3">San Diego Storefronts</h1>
 <p class="text-muted">
-  {{ "{:,}".format(total) }} tracked addresses, most turnover first.
-  <span class="badge badge-cursed">Cursed</span> = 4+ businesses on record,
-  <span class="badge text-bg-warning">At risk</span> = 3.
+  {{ "{:,}".format(total) }} tracked addresses, most businesses on record first.
+  {{ curse_legend() }}
 </p>
 
 <div class="cs-card table-responsive">
@@ -17,6 +17,7 @@
       <th>Address</th>
       <th>ZIP</th>
       <th>Businesses on record</th>
+      <th>Curse score</th>
       <th>Current tenant</th>
     </tr>
   </thead>
@@ -25,19 +26,13 @@
     <tr>
       <td><a href="{{ url_for('main.address_detail', address_id=a.id) }}">{{ a.street }}{% if a.unit %}, Unit {{ a.unit }}{% endif %}</a></td>
       <td>{{ a.zip }}</td>
-      <td>
-        {{ a.occupancy_count }}
-        {% if a.occupancy_count >= 4 %}
-          <span class="badge badge-cursed ms-1">Cursed</span>
-        {% elif a.occupancy_count == 3 %}
-          <span class="badge text-bg-warning ms-1">At risk</span>
-        {% endif %}
-      </td>
+      <td>{{ a.occupancy_count }}</td>
+      <td>{{ a.curse_score if a.curse_score is not none else "–" }} {{ curse_badge(a.curse_score) }}</td>
       <td>{{ a.current_business or "Vacant" }}</td>
     </tr>
     {% else %}
     <tr>
-      <td colspan="4" class="text-muted">No addresses yet. Did you run the seed data?</td>
+      <td colspan="5" class="text-muted">No addresses yet. Did you run the seed data?</td>
     </tr>
     {% endfor %}
   </tbody>

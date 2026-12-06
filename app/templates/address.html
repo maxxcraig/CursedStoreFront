@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_curse.html" import curse_badge with context %}
 
 {% block title %}{{ address.street }} · Cursed Storefronts{% endblock %}
 
@@ -9,6 +10,11 @@
   {{ address.street }}{% if address.unit %}, Unit {{ address.unit }}{% endif %}
 </h1>
 <p class="text-muted">{{ address.city }}{% if address.zip %}, {{ address.zip }}{% endif %}</p>
+<p class="mb-3">
+  <strong>Curse score:</strong> {{ address.curse_score if address.curse_score is not none else "–" }}
+  {{ curse_badge(address.curse_score) }}
+  <a href="{{ url_for('main.leaderboard') }}#how-scored" class="small ms-2">How is this scored?</a>
+</p>
 
 {% if occupancies %}
 <p>{{ occupancies|length }} business{{ "es" if occupancies|length != 1 }} on record, oldest first.</p>
