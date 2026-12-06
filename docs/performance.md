@@ -74,3 +74,41 @@ reads precomputed rows.
 
 Small next to the tables, and they only slow down inserts, which happen in
 one batch when the city data is loaded.
+
+## Home page pagination (issue 37)
+
+With the full city data loaded, the home page tried to draw every address in
+one page. It now shows 50 addresses per page (`?page=N`, with First, Previous,
+Next and Last links) and the total address count.
+
+These are end-to-end times for the whole request (query plus drawing the
+page), measured with `curl -w "%{time_total}"`, three runs each on the same
+laptop. The median is reported.
+
+| Request | Runs (s) | Median |
+|---|---|---:|
+| Before: `/` (every address) | 3.49, 3.45, 3.29 | 3.45 s |
+| After: `/` (page 1) | 0.39, 0.36, 0.36 | 0.36 s |
+| After: `/?page=5000` (deep page) | 0.66, 0.66, 0.67 | 0.66 s |
+
+Page 1 is about 9.5x faster than before, and both pages are under the
+one-second target.
+
+**Why most of the remaining time doesn't go away.** The page is sorted by
+turnover, so Postgres still has to count the businesses at every address before
+it can know which 50 come first. That GROUP BY over all addresses is the
+455 ms "home page" query from the table above, and paging doesn't change it.
+What paging removes is sending and drawing hundreds of thousands of table rows,
+which was most of the old 3.4 seconds.
+
+**Why a deep page is slower than page 1.** For `LIMIT 50` Postgres only has to
+keep the best 50 rows while sorting (a top-N heapsort). For page 5000 it has to
+keep the first 250,000 rows in order before it can skip them with `OFFSET`, so
+the sort does much more work. Deep pages are rare on a home page, so
+LIMIT/OFFSET is fine here. If it ever matters, reading the counts from a
+materialized `curse_scores` (issue 31) or keyset pagination
+(`WHERE (occupancy_count, street, id) < (...)`) would avoid it.
+
+The query also sorts by `a.id` last. Without a unique tie-breaker, addresses
+with the same count and street can come back in a different order on each
+request, so one could appear on two pages or on none.
