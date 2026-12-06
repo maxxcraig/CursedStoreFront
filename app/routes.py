@@ -6,9 +6,20 @@ from .db import query
 bp = Blueprint("main", __name__)
 
 
+PER_PAGE = 50
+
+
 @bp.route("/")
 def index():
-    """Home page: every address with its turnover count and current tenant."""
+    """Home page: addresses with their turnover count and current tenant,
+    most turnover first, 50 per page (?page=N)."""
+    total = query("SELECT COUNT(*) AS n FROM addresses")[0]["n"]
+    last_page = max(1, -(-total // PER_PAGE))  # ceiling division
+
+    # Bad or out-of-range ?page= values fall back to the nearest real page
+    page = request.args.get("page", 1, type=int)
+    page = min(max(page, 1), last_page)
+
     addresses = query("""
         SELECT a.id, a.street, a.unit, a.zip,
                COUNT(o.id) AS occupancy_count,
@@ -17,9 +28,12 @@ def index():
         LEFT JOIN occupancies o ON o.address_id = a.id
         LEFT JOIN businesses  b ON b.id = o.business_id
         GROUP BY a.id
-        ORDER BY occupancy_count DESC, a.street
-    """)
-    return render_template("index.html", addresses=addresses)
+        ORDER BY occupancy_count DESC, a.street, a.id
+        LIMIT %(limit)s OFFSET %(offset)s
+    """, {"limit": PER_PAGE, "offset": (page - 1) * PER_PAGE})
+
+    return render_template("index.html", addresses=addresses, total=total,
+                           page=page, last_page=last_page, per_page=PER_PAGE)
 
 
 @bp.route("/search")
