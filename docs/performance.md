@@ -74,3 +74,27 @@ reads precomputed rows.
 
 Small next to the tables, and they only slow down inserts, which happen in
 one batch when the city data is loaded.
+
+## Materialized curse scores (issue 31)
+
+`db/migrations/008_curse_materialized.sql` stores the rows of `curse_scores`
+in `curse_scores_mv`, with a unique index on `id` and an index on
+`curse_score DESC`. The leaderboard reads the stored rows. Same 200k-address
+database as above, warm cache.
+
+| Query | Plain view | Materialized view |
+|---|---:|---:|
+| Top 25 by score (`ORDER BY curse_score DESC LIMIT 25`) | 250 ms | 0.08 ms |
+| Leaderboard route (two or more tenants, tie-breaks) | 269 ms | 0.10 ms |
+
+The view scans and aggregates all 550k occupancies on every request. The
+materialized view walks the score index and stops after 25 rows.
+
+What it costs:
+
+- `REFRESH MATERIALIZED VIEW curse_scores_mv` takes about 400 ms at this size.
+  It runs at the end of `db/migrate.py --seed`, `load_city_data.py`,
+  `generate_fake_data.py` and `perf_fake_data.py`.
+- 27 MB on disk, indexes included.
+- The scores are only as fresh as the last refresh. An edit to occupancies
+  doesn't reach the leaderboard until the next one.
