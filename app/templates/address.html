@@ -36,6 +36,7 @@
       <th>Category</th>
       <th>Opened</th>
       <th>Closed</th>
+      {% if is_admin %}<th></th>{% endif %}
     </tr>
   </thead>
   <tbody>
@@ -48,6 +49,21 @@
         {% if o.closed_on %}{{ o.closed_on.strftime("%b %d, %Y") }}
         {% else %}<span class="badge text-bg-success">Present</span>{% endif %}
       </td>
+      {% if is_admin %}
+      <td class="text-end text-nowrap">
+        {% if not o.closed_on %}
+        <form method="post" action="{{ url_for('admin.close', occupancy_id=o.id) }}" class="d-inline-flex gap-1">
+          <input type="date" name="closed_on" value="{{ today }}" class="form-control form-control-sm" aria-label="Closed date">
+          <button type="submit" class="btn btn-sm btn-outline-dark">Mark closed</button>
+        </form>
+        {% endif %}
+        {% if o.source == 'manual' %}
+        <form method="post" action="{{ url_for('admin.delete', occupancy_id=o.id) }}" class="d-inline">
+          <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+        </form>
+        {% endif %}
+      </td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
@@ -55,6 +71,43 @@
 </div>
 {% else %}
 <div class="alert alert-secondary">No businesses on record for this address yet.</div>
+{% endif %}
+
+{% if is_admin %}
+<div class="cs-card p-3 mt-4">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h2 class="h5 mb-0">Add a business</h2>
+    <form method="post" action="{{ url_for('admin.logout') }}">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <button type="submit" class="btn btn-sm btn-link">Log out of admin</button>
+    </form>
+  </div>
+  <form method="post" action="{{ url_for('admin.add', address_id=address.id) }}" class="row g-2 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label small" for="name">Business name</label>
+      <input id="name" name="name" class="form-control" required>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small" for="category">Category</label>
+      <input id="category" name="category" class="form-control" placeholder="e.g. Restaurant">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small" for="opened_on">Opened</label>
+      <input id="opened_on" name="opened_on" type="date" class="form-control" required>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small" for="closed_on">Closed (optional)</label>
+      <input id="closed_on" name="closed_on" type="date" class="form-control">
+    </div>
+    <div class="col-md-1">
+      <button type="submit" class="btn btn-dark w-100">Add</button>
+    </div>
+  </form>
+  <p class="small text-muted mt-2 mb-0">Changes update the curse score and leaderboard right away.
+    Only businesses added here can be deleted.</p>
+</div>
+{% else %}
+<p class="small mt-4"><a href="{{ url_for('admin.login', next=request.path) }}">Admin login</a> to add or close businesses.</p>
 {% endif %}
 {% endblock %}
 

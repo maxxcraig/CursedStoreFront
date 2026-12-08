@@ -1,6 +1,6 @@
 from datetime import date
 
-from flask import Blueprint, abort, render_template, request
+from flask import Blueprint, abort, render_template, request, session
 from .db import query
 
 bp = Blueprint("main", __name__)
@@ -121,7 +121,7 @@ def address_detail(address_id):
 
     # Oldest first, so the page reads like a timeline
     occupancies = query("""
-        SELECT b.name, c.name AS category, o.opened_on, o.closed_on
+        SELECT o.id, o.source, b.name, c.name AS category, o.opened_on, o.closed_on
         FROM occupancies o
         JOIN businesses b ON b.id = o.business_id
         LEFT JOIN categories c ON c.id = b.category_id
@@ -144,4 +144,6 @@ def address_detail(address_id):
     ]
 
     return render_template("address.html", address=address,
-                           occupancies=occupancies, timeline=timeline)
+                           occupancies=occupancies, timeline=timeline,
+                           is_admin=session.get("is_admin", False),
+                           today=today.isoformat())
