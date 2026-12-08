@@ -5,9 +5,10 @@ from .db import query
 
 bp = Blueprint("main", __name__)
 
-# Curse score badges (issue #38). curse_score comes from the curse_scores view
-# (004_curse_view.sql): closures in the last 10 years x 365 / average lifespan
-# in days. One closure with a one-year average lifespan scores 1.0.
+# Curse score badges (issue #38). curse_score comes from curse_scores_mv
+# (008_curse_materialized.sql), the same stored scores the leaderboard reads:
+# closures in the last 10 years x 365 / average lifespan in days. One closure
+# with a one-year average lifespan scores 1.0.
 CURSED_AT = 3.0    # e.g. 3 closures averaging a year each, or 4 averaging 15 months
 AT_RISK_AT = 1.0   # about one closure a year
 
@@ -20,11 +21,11 @@ def curse_thresholds():
 
 
 def curse_scores_for(address_ids):
-    """Curse score for each of the given addresses, as {id: score}.
-    Filtering the view by id lets Postgres compute only these addresses."""
+    """Curse score for each of the given addresses, as {id: score}. Reads the
+    same stored scores as the leaderboard, so every page agrees."""
     if not address_ids:
         return {}
-    rows = query("SELECT id, curse_score FROM curse_scores WHERE id = ANY(%s)",
+    rows = query("SELECT id, curse_score FROM curse_scores_mv WHERE id = ANY(%s)",
                  (list(address_ids),))
     return {r["id"]: r["curse_score"] for r in rows}
 
