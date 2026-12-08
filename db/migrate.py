@@ -42,6 +42,7 @@ def main():
         print("Loading seed.sql ...")
         with get_connection() as conn:
             conn.execute(SEED_FILE.read_text())
+            conn.execute("REFRESH MATERIALIZED VIEW curse_scores_mv")
 
     print("Database is up to date.")
 

@@ -106,6 +106,8 @@ def main():
                         days=random.randint(1, 180)
                     )
 
+        conn.execute("REFRESH MATERIALIZED VIEW curse_scores_mv")
+
     print(f"Added {count:,} fake addresses with occupancy histories.")
 
 
