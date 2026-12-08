@@ -104,6 +104,9 @@ current City dataset.
 Measured with all six City CSVs in `data/raw/` (633,317 records) by running
 `python -m db.migrate` and then `python data/scripts/load_city_data.py`.
 
+These are the counts before the Phase 2 fixes. The final counts, after
+issues #27–#29 and #28, are in the "Overlaps (issue #28)" section below.
+
 | Outcome | Rows | Share |
 |---|---:|---:|
 | Became a city occupancy | 513,651 | 81.1% |
@@ -259,3 +262,40 @@ time at an address is years longer than its last certificate period, so
 twice as many records collide under the current rule of rejecting both sides
 of an overlap. Those collisions were always in the data; the old dates hid
 them. Issue #28 replaces that rule.
+
+## Overlaps (issue #28)
+
+The old loader rejected both sides of every overlap, which dropped businesses
+that really were at an address. The new rule:
+
+- A city row that overlaps a manual or seed occupancy is rejected; the loader
+  never replaces those.
+- When a tenant closes on the day the next one opens, its closing date moves
+  back one day so both are kept.
+- Each address's records are walked in order of opening date, and a record is
+  kept only if it opens after the last kept tenant closed. The tenant that
+  opened first stays and later overlapping ones are rejected. A tenant that is
+  still open blocks every later record at that address.
+
+Comparing each record with the last kept tenant, not with every other record,
+matters for chains: if A overlaps B and B overlaps C but A and C don't touch,
+rejecting B lets both A and C stay. The same `account_key` twice at one address
+no longer breaks the final insert: an overlapping second row is logged as
+`duplicate record` (none in the current files), and a business that left and
+came back keeps both stays. `db/tests/test_city_loader.sql` checks each rule.
+
+| Outcome | Before (after #29) | After |
+|---|---:|---:|
+| Became a city occupancy | 416,558 | 488,560 |
+| Rejected: overlapping occupancy | 194,386 | 122,384 |
+| Rejected: mailbox address | 15,094 | 15,094 |
+| Rejected: date out of range | 5,069 | 5,069 |
+| Rejected: invalid dates | 2,091 | 2,091 |
+| Rejected: missing street address | 119 | 119 |
+| **Staged** | **633,317** | **633,317** |
+
+On the same input, the new rule rejects 37% fewer rows than the old one.
+Overlap rejects are still above the 102,709 measured for issue #26. That is
+because of issue #29: with the real opening dates, each business's time at an
+address is years longer, so more records collide. Those collisions were always
+in the data; the old dates hid them by cutting most histories to one year.
