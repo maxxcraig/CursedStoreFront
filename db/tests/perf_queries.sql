@@ -11,6 +11,30 @@ ORDER BY o.opened_on;
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT * FROM curse_scores ORDER BY curse_score DESC LIMIT 25;
 
+\echo === materialized curse scores top 25 ===
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT * FROM curse_scores_mv ORDER BY curse_score DESC LIMIT 25;
+
+\echo === leaderboard route, plain view ===
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, street, unit, zip, occupancy_count, curse_score,
+       closures_last_10y AS recent_closures,
+       ROUND(avg_lifespan_days / 30.0, 1) AS avg_lifespan_months
+FROM curse_scores
+WHERE occupancy_count >= 2
+ORDER BY curse_score DESC, occupancy_count DESC, avg_lifespan_months ASC NULLS LAST
+LIMIT 25;
+
+\echo === leaderboard route, materialized view ===
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, street, unit, zip, occupancy_count, curse_score,
+       closures_last_10y AS recent_closures,
+       ROUND(avg_lifespan_days / 30.0, 1) AS avg_lifespan_months
+FROM curse_scores_mv
+WHERE occupancy_count >= 2
+ORDER BY curse_score DESC, occupancy_count DESC, avg_lifespan_months ASC NULLS LAST
+LIMIT 25;
+
 \echo === search by street or business name ===
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT DISTINCT a.id, a.street, a.unit, a.zip
