@@ -75,6 +75,7 @@ def main():
         with cur.copy("COPY occupancies (address_id, business_id, opened_on, closed_on, source) FROM STDIN") as cp:
             for bid, (aid, opened, closed) in zip(biz_ids, plan):
                 cp.write_row((aid, bid, opened, closed, "fake"))
+        cur.execute("REFRESH MATERIALIZED VIEW curse_scores_mv")
         cur.execute("ANALYZE")
     print("done")
 
