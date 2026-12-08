@@ -10,17 +10,16 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.db import get_connection
 
-
 fake = Faker()
 
+SD_ZIPS = ["92101", "92102", "92103", "92104", "92105", "92106", "92107",
+           "92108", "92109", "92110", "92111", "92113", "92115", "92116", "92117"]
 
-def random_date(start_year=1995, end_year=2020):
+
+def random_date(start_year=1995):
     start = date(start_year, 1, 1)
-    end = date(end_year, 12, 31)
-
-    return start + timedelta(
-        days=random.randint(0, (end - start).days)
-    )
+    end = date.today()
+    return start + timedelta(days=random.randint(0, (end - start).days))
 
 
 def main():
@@ -30,6 +29,7 @@ def main():
         )
 
     count = int(sys.argv[1])
+    today = date.today()
 
     with get_connection() as conn:
         category = conn.execute(
@@ -43,27 +43,36 @@ def main():
         ).fetchone()
 
         category_id = category["id"]
+        inserted = 0
 
-        for _ in range(count):
-            address = conn.execute(
+        while inserted < count:
+            row = conn.execute(
                 """
                 INSERT INTO addresses (street, city, zip)
                 VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING
                 RETURNING id
                 """,
                 (
                     fake.street_address(),
                     "San Diego",
-                    fake.postcode()[:5],
+                    random.choice(SD_ZIPS),
                 ),
             ).fetchone()
 
-            address_id = address["id"]
+            if row is None:
+                continue
+
+            address_id = row["id"]
+            inserted += 1
 
             business_count = random.randint(1, 4)
             opened_on = random_date()
 
             for i in range(business_count):
+                if opened_on >= today:
+                    break
+
                 business = conn.execute(
                     """
                     INSERT INTO businesses (name, category_id)
@@ -78,9 +87,9 @@ def main():
                 if is_last and random.random() < 0.5:
                     closed_on = None
                 else:
-                    closed_on = opened_on + timedelta(
-                        days=random.randint(180, 1800)
-                    )
+                    closed_on = opened_on + timedelta(days=random.randint(180, 1800))
+                    if closed_on > today:
+                        closed_on = None
 
                 conn.execute(
                     """
@@ -93,18 +102,13 @@ def main():
                     )
                     VALUES (%s, %s, %s, %s, 'fake')
                     """,
-                    (
-                        address_id,
-                        business["id"],
-                        opened_on,
-                        closed_on,
-                    ),
+                    (address_id, business["id"], opened_on, closed_on),
                 )
 
-                if closed_on is not None:
-                    opened_on = closed_on + timedelta(
-                        days=random.randint(1, 180)
-                    )
+                if closed_on is None:
+                    break
+
+                opened_on = closed_on + timedelta(days=random.randint(1, 180))
 
         conn.execute("REFRESH MATERIALIZED VIEW curse_scores_mv")
 

@@ -50,20 +50,23 @@ Download the City of San Diego Business Tax Certificate CSV files into:
 
 ```text
 data/raw/
+```
 
-Then run: 
-
-python -m db.migrate
-python data/scripts/load_city_data.py
-
-The loader stages the raw CSVs, inserts City addresses, businesses, categories, and occupancies, and records rows that cannot be loaded in load_rejects. 
-
-For occupancies, the loader uses the certificate effective date as opened_on. Cancelled certificates use the certificate expiration date as closed_on, while active and pending certificates remain open ended. 
-
-Files in data/raw/ are ignored by Git and should not be committed. 
+Then run:
 
 ```
+python -m db.migrate
+python data/scripts/load_city_data.py
+```
+
+The loader stages the raw CSVs, inserts City addresses, businesses, categories, and occupancies, and records rows that cannot be loaded in load_rejects.
+
+For occupancies, the loader uses the certificate effective date as opened_on. Cancelled certificates use the certificate expiration date as closed_on, while active and pending certificates remain open ended.
+
+Files in data/raw/ are ignored by Git and should not be committed.
+
 ### 7. Run the app
+```
 python run.py
 ```
 - App: http://localhost:5001
@@ -77,7 +80,6 @@ db/seed.sql     Fake starter data
 data/scripts/   Scripts that load and process real city data
 data/raw/       Downloaded datasets (not committed)
 docs/           ER diagram, screenshots, project documents
-```
 ```
 ## Team workflow
 1. Pick up an issue assigned to you on GitHub.
