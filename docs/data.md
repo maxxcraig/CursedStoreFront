@@ -148,3 +148,30 @@ mailbox number. They are places where many businesses register at one
 address without each holding the storefront: swap meets, taxi and parking
 offices, and shared office suites. A missing suite number explains part of
 it: 60,451 of the 102,709 overlap rejects (59%) had no unit.
+
+## Mailbox addresses (issue #27)
+
+A business registered to a PO box or a private mailbox (PMB) never occupied
+the storefront at that address. Mailbox stores collect hundreds of these
+"tenants", which created fake overlaps and fake cursed addresses.
+
+The loader now rejects any row with something in `address_po_box` or
+`address_pmb_box` as `mailbox address` before addresses are built, so these
+registrations no longer create addresses or occupancies. Addresses left over
+from earlier runs that existed only because of mailbox rows are deleted when
+nothing else uses them.
+
+| Outcome | Before | After |
+|---|---:|---:|
+| Became a city occupancy | 513,651 | 513,012 |
+| Rejected: overlapping occupancy | 102,709 | 101,713 |
+| Rejected: mailbox address | – | 15,094 |
+| Rejected: missing street address | 13,573 | 119 |
+| Rejected: invalid dates | 3,384 | 3,379 |
+| **Staged** | **633,317** | **633,317** |
+
+13,454 of the mailbox rows have no street address at all; the other 1,640
+point to a street address, usually a mailbox store. Removing them also
+removed 996 overlap rejects: those overlaps were mailbox registrations
+colliding with each other or with real tenants. After the change, no address
+in the database exists only because of mailbox rows.
