@@ -75,6 +75,83 @@ reads precomputed rows.
 Small next to the tables, and they only slow down inserts, which happen in
 one batch when the city data is loaded.
 
+## Materialized curse scores (issue 31)
+
+`db/migrations/008_curse_materialized.sql` stores the rows of `curse_scores`
+in `curse_scores_mv`, with a unique index on `id` and an index on
+`curse_score DESC`. The leaderboard reads the stored rows. Same 200k-address
+database as above, warm cache.
+
+| Query | Plain view | Materialized view |
+|---|---:|---:|
+| Top 25 by score (`ORDER BY curse_score DESC LIMIT 25`) | 250 ms | 0.08 ms |
+| Leaderboard route (two or more tenants, tie-breaks) | 269 ms | 0.10 ms |
+
+The view scans and aggregates all 550k occupancies on every request. The
+materialized view walks the score index and stops after 25 rows.
+
+What it costs:
+
+- `REFRESH MATERIALIZED VIEW curse_scores_mv` takes about 400 ms at this size.
+  It runs at the end of `db/migrate.py --seed`, `load_city_data.py`,
+  `generate_fake_data.py` and `perf_fake_data.py`.
+- 27 MB on disk, indexes included.
+- The scores are only as fresh as the last refresh. An edit to occupancies
+  doesn't reach the leaderboard until the next one.
+
+## Normalized vs flat (issue 34)
+
+`db/tests/flat_baseline.sql` copies the same data into one table,
+`flat_occupancies`, with the address, business and category columns repeated
+on every row and no ids from the other tables. It gets the same kinds of
+index as the real schema: a btree on `(street, unit, zip, opened_on)` and
+trigram indexes on `street` and `business_name`. Same 200k-address database,
+550,882 flat rows, warm cache.
+
+| | Normalized | Flat |
+|---|---:|---:|
+| Table size | 74 MB | 60 MB |
+| Index size | 142 MB | 67 MB |
+| Total (`pg_total_relation_size`) | 216 MB | 127 MB |
+| Address page | 0.04 ms | 0.02 ms |
+| Search | 5.7 ms | 8.0 ms |
+| Leaderboard, computed on the fly | 270 ms | 286 ms |
+| Rows changed to rename one category | 1 | 55,051 |
+| Time to rename one category | 0.2 ms | 721 ms |
+
+**Size.** The flat table is smaller, which is not what we expected. In this
+data every occupancy has its own business, so splitting businesses out saves
+nothing, and the only values that really repeat are the ten category names
+and the address of a storefront with several tenants. The normalized tables
+also pay for three id columns and two foreign keys per occupancy. Most of
+the gap is indexes the flat table doesn't have because it enforces nothing:
+the GiST index behind the no-overlap constraint (39 MB), three primary keys
+(28 MB) and the unique address index (12 MB).
+
+**Reads.** About the same. The flat address page skips two joins. The flat
+search and leaderboard are slightly slower because they scan wider rows and
+have to group on three text columns instead of one integer. Neither is close
+to the materialized view (0.10 ms), which only works because there is one
+`addresses` row per storefront to hang a score on.
+
+**Writes.** This is where the flat design loses. Renaming a category is one
+row in `categories` and 55,051 rows in `flat_occupancies`, 3,500 times
+slower, and any row the UPDATE misses leaves two spellings of the same
+category. The same goes for correcting a street name: one row against one
+row per tenant.
+
+**What the flat table can't do at all.**
+
+- Stop two businesses overlapping at one address. The exclusion constraint
+  compares `address_id`, and the flat table's address is three columns, one
+  of them nullable.
+- Store a vacant storefront. It has no occupancy, so it only exists as a row
+  with every business column NULL.
+- Keep an address from being entered twice with different spellings.
+
+So for this project normalization costs about 90 MB at 200k addresses and
+buys the constraints and cheap, safe edits. It doesn't buy read speed.
+
 ## Home page pagination (issue 37)
 
 The home page now shows 50 addresses per page (`?page=N`) instead of every
