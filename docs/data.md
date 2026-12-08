@@ -97,3 +97,54 @@ Using the same set of valid address records:
 
 The cleaning rules therefore consolidated **1 duplicate address** in the
 current City dataset.
+
+
+## Loader results (issue #26)
+
+Measured with all six City CSVs in `data/raw/` (633,317 records) by running
+`python -m db.migrate` and then `python data/scripts/load_city_data.py`.
+
+| Outcome | Rows | Share |
+|---|---:|---:|
+| Became a city occupancy | 513,651 | 81.1% |
+| Rejected: overlapping occupancy | 102,709 | 16.2% |
+| Rejected: missing street address | 13,573 | 2.1% |
+| Rejected: invalid dates | 3,384 | 0.5% |
+| **Staged** | **633,317** | 100% |
+
+Of the 633,317 records, 513,651 (81.1%) became occupancies. The rest were
+dropped for three reasons:
+
+- **Overlapping occupancy (102,709).** Two records at the same address had
+  overlapping dates, and the loader rejected both.
+- **Missing street address (13,573).** These rows have no street number or
+  street name, so they can't be placed at an address. They used to be
+  dropped without a trace: the address insert skipped them and the later
+  join quietly lost them. The loader now logs them in `load_rejects`, so
+  every staged row is either an occupancy or a reject. 13,454 of them are
+  PO box or private mailbox registrations (issue #27).
+- **Invalid dates (3,384).** An opening date that couldn't be read, or a
+  closing date before the opening date.
+
+The loader now prints these counts by reason when it finishes.
+
+### Addresses with the most overlap rejects
+
+| Address | Overlap rejects | What it is |
+|---|---:|---|
+| 3500 Sports Arena Blvd | 3,819 | Swap meet: 3,648 are swap meet vendors|
+| 2170 Coronado Ave | 1,180 | Swap meet: vendors and general merchandise |
+| 639 13th St | 747 | Taxi lease office: drivers register their cab business here |
+| 645 Ash St | 348 | Parking company offices (one record per lot) and personal care businesses |
+| 753 15th St | 326 | Taxi lease office |
+| 7825 Fay Ave, suite 200 | 288 | Shared office suite: software, legal, lending |
+| 11995 El Camino Real | 257 | Real estate holding LLCs at one corporate address |
+| 5510 Morehouse Dr, suite 200 | 249 | Professional services and real estate LLCs |
+| 402 W Broadway, suite 400 | 240 | Shared office suite: legal and professional services |
+| 1785 Hancock St, suite 100 | 225 | Professional services and property LLCs |
+
+None of the top 10 is a mailbox store: only 7 of their rejects had a private
+mailbox number. They are places where many businesses register at one
+address without each holding the storefront: swap meets, taxi and parking
+offices, and shared office suites. A missing suite number explains part of
+it: 60,451 of the 102,709 overlap rejects (59%) had no unit.

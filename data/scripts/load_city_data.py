@@ -125,11 +125,21 @@ def summary():
                 (SELECT COUNT(*) FROM load_rejects) AS rejects
             """
         ).fetchone()
+        reasons = conn.execute(
+            """
+            SELECT reason, COUNT(*) AS n
+            FROM load_rejects
+            GROUP BY reason
+            ORDER BY n DESC
+            """
+        ).fetchall()
 
     print()
     print(f"Staged rows:      {row['staged']:,}")
     print(f"City occupancies: {row['occupancies']:,}")
     print(f"Rejected rows:    {row['rejects']:,}")
+    for r in reasons:
+        print(f"  {r['reason']:<28} {r['n']:>9,}")
 
 
 def main():
