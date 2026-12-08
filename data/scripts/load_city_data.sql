@@ -10,6 +10,15 @@ SELECT DISTINCT COALESCE(
 FROM city_business_staging
 ON CONFLICT DO NOTHING;
 
+-- Issue #26: rows with no street number or street name can't be placed at an
+-- address. They used to be dropped without a trace; log them so every staged
+-- row ends up either as an occupancy or in load_rejects.
+INSERT INTO load_rejects (account_key, reason, raw_row)
+SELECT account_key, 'missing street address', to_jsonb(s)
+FROM city_business_staging s
+WHERE NULLIF(BTRIM(address_no), '') IS NULL
+   OR NULLIF(BTRIM(address_road), '') IS NULL;
+
 INSERT INTO addresses (street, unit, city, zip, lat, lng)
 SELECT DISTINCT
     clean_street,
