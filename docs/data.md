@@ -175,3 +175,87 @@ point to a street address, usually a mailbox store. Removing them also
 removed 996 overlap rejects: those overlaps were mailbox registrations
 colliding with each other or with real tenants. After the change, no address
 in the database exists only because of mailbox rows.
+
+## Dates (issue #29)
+
+### Which column is the opening date
+
+`date_cert_effective`, which the loader used as the opening date, is not when
+a business opened. It is the start of the business's most recent certificate
+period. The median gap between `date_business_start` and
+`date_cert_effective` is 3,307 days (about 9 years) for active certificates
+and 365 days for cancelled ones, so using it cut most histories down to their
+final year.
+
+A random sample of 20 businesses (drawn from a December 8 download of the
+same files):
+
+| Business | Status | Business start | Account created | Cert effective | Cert expires |
+|---|---|---|---|---|---|
+| Senior Helping Hands Home Care | Active | 2008-12-15 | 2009-01-05 | 2027-01-01 | 2027-12-31 |
+| TK Urban Garden | Active | 2023-01-01 | 2024-09-11 | 2027-01-01 | 2027-12-31 |
+| Franck Mabenga | Active | 2026-05-06 | 2026-05-06 | 2026-05-06 | 2027-05-31 |
+| Korea House | Cancelled | 1985-05-01 | 1987-08-05 | 1991-06-01 | 1992-05-31 |
+| Blue Water Value Passbook | Cancelled | 1989-03-29 | 1989-04-10 | 1989-03-29 | 1990-03-31 |
+| Tron Man SD Co | Cancelled | 1990-05-31 | 1990-06-08 | 1990-05-31 | 1991-05-31 |
+| Integrity Painting Company | Cancelled | 1992-06-29 | 1992-07-01 | 1994-07-01 | 1995-06-30 |
+| Sam's Stump Removal | Cancelled | 1994-12-13 | 1994-12-14 | 2009-01-01 | 2009-12-31 |
+| John Castle/Physician Assistant | Cancelled | 1995-01-01 | 1995-01-18 | 1998-01-01 | 1998-12-31 |
+| Trolleycats | Cancelled | 1998-08-10 | 1998-08-12 | 2000-09-01 | 2001-08-31 |
+| Chapman Consulting | Cancelled | 2000-04-03 | 2000-04-14 | 2001-05-01 | 2002-04-30 |
+| Enewera Inc | Cancelled | 2000-07-31 | 2000-08-08 | 2001-08-01 | 2002-07-31 |
+| San Diego Auto Connection | Cancelled | 2001-01-01 | 2000-12-22 | 2003-01-01 | 2003-12-31 |
+| Winston Square LLC | Cancelled | 2004-07-01 | 2007-07-11 | 2018-07-01 | 2019-06-30 |
+| Security F.S.E.-Twenty Eight | Cancelled | 2005-01-01 | 2008-04-25 | 2005-01-01 | 2005-01-01 |
+| Capital Z LLC | Cancelled | 2011-07-01 | 2013-07-15 | 2011-07-01 | 2011-07-01 |
+| Salon 101 | Cancelled | 2016-05-01 | 2016-06-20 | 2024-05-01 | 2025-04-30 |
+| Cafe Maya | Cancelled | 2019-04-15 | 2019-04-15 | 2024-05-01 | 2025-04-30 |
+| Original Concept Construction | Cancelled | 2020-12-31 | 2021-05-10 | 2025-01-01 | 2025-12-31 |
+| Lit From Within | Cancelled | 2021-09-04 | 2021-09-17 | 2021-09-04 | 2021-09-04 |
+
+In 14 of the 20, `date_cert_effective` is later than the business start,
+often by years: Korea House ran 1985–1992 but would have been loaded as
+1991–1992, and Salon 101 ran 2016–2025 but would have been 2024–2025. In the
+other 6 the two dates are equal. `date_business_start` was never the worse
+choice, and it is within two months of the account creation date in 14 of
+the 20.
+
+**Decision:** `opened_on` = `date_business_start`. When that is before 1970
+or after today (years like 0002 or 5201; 210 rows), `date_account_creation`
+is used instead, since every account creation date falls between 1974 and
+today. A row with neither in range is rejected as `date out of range`.
+
+One limit: the data holds only a business's latest address. A business that
+moved within San Diego keeps its original start date, so its occupancy at
+the new address may start too early.
+
+### Closing dates
+
+`closed_on` is `date_cert_expiration` for cancelled certificates and empty
+(still open) for active and pending ones. A cancelled certificate that
+expires after today was cancelled before it ran out, and the data doesn't
+say when. Counting it as a closure in the future would inflate recent curse
+scores. **Decision:** reject it as `date out of range`. A cancelled
+certificate whose expiration date can't be read is rejected as
+`invalid dates`, since it would otherwise look still open.
+
+### Results
+
+| Outcome | Before | After |
+|---|---:|---:|
+| Became a city occupancy | 513,012 | 416,558 |
+| Rejected: overlapping occupancy | 101,713 | 194,386 |
+| Rejected: mailbox address | 15,094 | 15,094 |
+| Rejected: date out of range | – | 5,069 |
+| Rejected: invalid dates | 3,379 | 2,091 |
+| Rejected: missing street address | 119 | 119 |
+| **Staged** | **633,317** | **633,317** |
+
+City occupancies now open between 1970-01-01 and 2026-12-01, and the latest
+close date is 2026-11-30.
+
+Overlap rejects nearly double. With the real opening dates, each business's
+time at an address is years longer than its last certificate period, so
+twice as many records collide under the current rule of rejecting both sides
+of an overlap. Those collisions were always in the data; the old dates hid
+them. Issue #28 replaces that rule.

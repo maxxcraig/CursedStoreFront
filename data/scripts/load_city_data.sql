@@ -95,14 +95,25 @@ WHERE NULLIF(BTRIM(s.account_key), '') IS NOT NULL
 ORDER BY s.account_key
 ON CONFLICT (account_key) DO NOTHING;
 
+-- Issue #29: opened_on is date_business_start. date_cert_effective, used
+-- before, is the start of the business's LAST certificate period, so it cut
+-- most histories down to their final year (see docs/data.md). When the
+-- business start is outside 1970..today (years like 0002 or 5201), the
+-- account creation date is used instead.
 CREATE TEMP TABLE city_candidates AS
 SELECT
     s.account_key,
     a.id AS address_id,
     b.id AS business_id,
     CASE
-        WHEN pg_input_is_valid(s.date_cert_effective, 'timestamp')
-        THEN s.date_cert_effective::timestamp::date
+        WHEN (CASE WHEN pg_input_is_valid(s.date_business_start, 'timestamp')
+                   THEN s.date_business_start::timestamp::date END)
+             BETWEEN DATE '1970-01-01' AND CURRENT_DATE
+        THEN s.date_business_start::timestamp::date
+        WHEN (CASE WHEN pg_input_is_valid(s.date_account_creation, 'timestamp')
+                   THEN s.date_account_creation::timestamp::date END)
+             BETWEEN DATE '1970-01-01' AND CURRENT_DATE
+        THEN s.date_account_creation::timestamp::date
     END AS opened_on,
     CASE
         WHEN s.account_status = 'Cancelled'
@@ -120,16 +131,31 @@ JOIN addresses a
 WHERE NULLIF(BTRIM(s.address_pmb_box), '') IS NULL
   AND NULLIF(BTRIM(s.address_po_box), '') IS NULL;
  
+-- Issue #29: no usable opening date between 1970 and today, or a Cancelled
+-- certificate that expires after today. That certificate was cancelled
+-- early and the real closing date is unknown, so it is rejected rather than
+-- counted as a closure in the future.
 INSERT INTO load_rejects (account_key, reason, raw_row)
-SELECT account_key, 'invalid dates', raw_row
+SELECT account_key, 'date out of range', raw_row
 FROM city_candidates
 WHERE opened_on IS NULL
-   OR (closed_on IS NOT NULL AND closed_on < opened_on);
+   OR closed_on > CURRENT_DATE;
 
 DELETE FROM city_candidates
 WHERE opened_on IS NULL
-   OR (closed_on IS NOT NULL AND closed_on < opened_on);
+   OR closed_on > CURRENT_DATE;
 
+-- A closing date before the opening date, or a Cancelled certificate whose
+-- expiration date can't be read (it would otherwise look still open).
+INSERT INTO load_rejects (account_key, reason, raw_row)
+SELECT account_key, 'invalid dates', raw_row
+FROM city_candidates
+WHERE closed_on < opened_on
+   OR (raw_row->>'account_status' = 'Cancelled' AND closed_on IS NULL);
+
+DELETE FROM city_candidates
+WHERE closed_on < opened_on
+   OR (raw_row->>'account_status' = 'Cancelled' AND closed_on IS NULL);
 INSERT INTO load_rejects (account_key, reason, raw_row)
 SELECT DISTINCT c1.account_key, 'overlapping occupancy', c1.raw_row
 FROM city_candidates c1
