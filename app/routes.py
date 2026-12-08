@@ -92,12 +92,16 @@ def search():
 
 @bp.route("/leaderboard")
 def leaderboard():
-    """Most cursed storefronts: highest curse score first (see 004_curse_view.sql)."""
+    """Most cursed storefronts: highest curse score first.
+
+    Reads the stored scores in curse_scores_mv (008_curse_materialized.sql),
+    which are refreshed after each data load.
+    """
     rows = query("""
         SELECT id, street, unit, zip, occupancy_count, curse_score,
                closures_last_10y AS recent_closures,
                ROUND(avg_lifespan_days / 30.0, 1) AS avg_lifespan_months
-        FROM curse_scores
+        FROM curse_scores_mv
         WHERE occupancy_count >= 2
         ORDER BY curse_score DESC, occupancy_count DESC, avg_lifespan_months ASC NULLS LAST
         LIMIT 25
