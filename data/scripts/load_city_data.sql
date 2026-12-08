@@ -10,15 +10,27 @@ SELECT DISTINCT COALESCE(
 FROM city_business_staging
 ON CONFLICT DO NOTHING;
 
+-- Issue #27: a business registered to a PO box or a private mailbox (PMB)
+-- never occupied the storefront. Mailbox stores collect hundreds of these
+-- "tenants", which made fake overlaps and fake cursed addresses. Reject them
+-- before any address is created from them.
+INSERT INTO load_rejects (account_key, reason, raw_row)
+SELECT account_key, 'mailbox address', to_jsonb(s)
+FROM city_business_staging s
+WHERE NULLIF(BTRIM(address_pmb_box), '') IS NOT NULL
+   OR NULLIF(BTRIM(address_po_box), '') IS NOT NULL;
+
 -- Issue #26: rows with no street number or street name can't be placed at an
 -- address. They used to be dropped without a trace; log them so every staged
 -- row ends up either as an occupancy or in load_rejects.
 INSERT INTO load_rejects (account_key, reason, raw_row)
 SELECT account_key, 'missing street address', to_jsonb(s)
 FROM city_business_staging s
-WHERE NULLIF(BTRIM(address_no), '') IS NULL
-   OR NULLIF(BTRIM(address_road), '') IS NULL;
-
+WHERE (NULLIF(BTRIM(address_no), '') IS NULL
+       OR NULLIF(BTRIM(address_road), '') IS NULL)
+  AND NULLIF(BTRIM(address_pmb_box), '') IS NULL
+  AND NULLIF(BTRIM(address_po_box), '') IS NULL;
+  
 INSERT INTO addresses (street, unit, city, zip, lat, lng)
 SELECT DISTINCT
     clean_street,
@@ -30,7 +42,32 @@ SELECT DISTINCT
 FROM city_business_staging
 WHERE NULLIF(BTRIM(address_no), '') IS NOT NULL
   AND NULLIF(BTRIM(address_road), '') IS NOT NULL
+  AND NULLIF(BTRIM(address_pmb_box), '') IS NULL
+  AND NULLIF(BTRIM(address_po_box), '') IS NULL
 ON CONFLICT DO NOTHING;
+
+-- Issue #27: earlier runs made addresses from mailbox rows. Delete any that
+-- no other row uses and that have no occupancies.
+DELETE FROM addresses a
+WHERE EXISTS (
+        SELECT 1
+        FROM city_business_staging s
+        WHERE (NULLIF(BTRIM(s.address_pmb_box), '') IS NOT NULL
+               OR NULLIF(BTRIM(s.address_po_box), '') IS NOT NULL)
+          AND s.clean_street = a.street
+          AND s.clean_unit IS NOT DISTINCT FROM a.unit
+          AND NULLIF(BTRIM(s.address_zip), '') IS NOT DISTINCT FROM a.zip
+      )
+  AND NOT EXISTS (
+        SELECT 1
+        FROM city_business_staging s
+        WHERE NULLIF(BTRIM(s.address_pmb_box), '') IS NULL
+          AND NULLIF(BTRIM(s.address_po_box), '') IS NULL
+          AND s.clean_street = a.street
+          AND s.clean_unit IS NOT DISTINCT FROM a.unit
+          AND NULLIF(BTRIM(s.address_zip), '') IS NOT DISTINCT FROM a.zip
+      )
+  AND NOT EXISTS (SELECT 1 FROM occupancies o WHERE o.address_id = a.id);
 
 INSERT INTO businesses (
     name,
@@ -79,7 +116,9 @@ JOIN businesses b
 JOIN addresses a
   ON a.street = s.clean_street
  AND a.unit IS NOT DISTINCT FROM s.clean_unit
- AND a.zip IS NOT DISTINCT FROM NULLIF(BTRIM(s.address_zip), '');
+ AND a.zip IS NOT DISTINCT FROM NULLIF(BTRIM(s.address_zip), '')
+WHERE NULLIF(BTRIM(s.address_pmb_box), '') IS NULL
+  AND NULLIF(BTRIM(s.address_po_box), '') IS NULL;
  
 INSERT INTO load_rejects (account_key, reason, raw_row)
 SELECT account_key, 'invalid dates', raw_row
