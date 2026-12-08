@@ -156,26 +156,100 @@ WHERE closed_on < opened_on
 DELETE FROM city_candidates
 WHERE closed_on < opened_on
    OR (raw_row->>'account_status' = 'Cancelled' AND closed_on IS NULL);
-INSERT INTO load_rejects (account_key, reason, raw_row)
-SELECT DISTINCT c1.account_key, 'overlapping occupancy', c1.raw_row
-FROM city_candidates c1
-JOIN city_candidates c2
-  ON c1.address_id = c2.address_id
- AND c1.account_key <> c2.account_key
- AND daterange(c1.opened_on, c1.closed_on, '[]')
-     &&
-     daterange(c2.opened_on, c2.closed_on, '[]');
 
-DELETE FROM city_candidates c
-WHERE EXISTS (
-    SELECT 1
-    FROM city_candidates other
-    WHERE other.address_id = c.address_id
-      AND other.account_key <> c.account_key
-      AND daterange(c.opened_on, c.closed_on, '[]')
-          &&
-          daterange(other.opened_on, other.closed_on, '[]')
-);
+-- Issue #28: overlapping occupancies at one address.
+--
+-- The old rule rejected BOTH sides of every overlap, which dropped businesses
+-- that really were there. The new rule, in three steps:
+--   1. A city row that overlaps a manual or seed occupancy is rejected; the
+--      loader never replaces those.
+--   2. Same-day handover: a tenant that closes on the day the next one opens
+--      has its closing date moved back one day.
+--   3. Walk each address's records in order of opening date and keep a record
+--      only if it opens after the last KEPT record closed. The earlier tenant
+--      stays and later overlapping ones are rejected.
+--
+-- Comparing with the last kept record, not every record, matters for chains:
+-- if A overlaps B and B overlaps C but A and C don't touch, A and C both stay.
+-- It also fixes the old crash when one account_key appears twice at an
+-- address: the second row is rejected as a 'duplicate record' if it overlaps
+-- the first, and kept if the business left and came back later.
+
+-- Step 1
+WITH rejected AS (
+    DELETE FROM city_candidates c
+    WHERE EXISTS (
+        SELECT 1
+        FROM occupancies o
+        WHERE o.address_id = c.address_id
+          AND daterange(o.opened_on, o.closed_on, '[]')
+              && daterange(c.opened_on, c.closed_on, '[]')
+    )
+    RETURNING account_key, raw_row
+)
+INSERT INTO load_rejects (account_key, reason, raw_row)
+SELECT account_key, 'overlaps existing occupancy', raw_row
+FROM rejected;
+
+-- Step 2: 003_no_overlap.sql uses inclusive '[]' ranges, so a shared day
+-- counts as an overlap.
+UPDATE city_candidates c
+SET closed_on = c.closed_on - 1
+WHERE c.closed_on > c.opened_on
+  AND EXISTS (
+      SELECT 1
+      FROM city_candidates n
+      WHERE n.address_id = c.address_id
+        AND n.opened_on = c.closed_on
+  );
+
+-- Step 3: ties on opening date go to the record that closes first, then to
+-- the lower account_key, so every run gives the same result. A kept record
+-- that is still open blocks every later record at that address.
+ALTER TABLE city_candidates
+    ADD COLUMN id INTEGER GENERATED ALWAYS AS IDENTITY,
+    ADD COLUMN keep BOOLEAN NOT NULL DEFAULT false;
+
+DO $$
+DECLARE
+    r           RECORD;
+    cur_address INTEGER;
+    last_close  DATE;
+    kept_ids    INTEGER[] := '{}';
+BEGIN
+    FOR r IN
+        SELECT id, address_id, opened_on, closed_on
+        FROM city_candidates
+        ORDER BY address_id, opened_on, closed_on NULLS LAST, account_key, id
+    LOOP
+        IF r.address_id IS DISTINCT FROM cur_address THEN
+            cur_address := r.address_id;
+            last_close := '-infinity';
+        END IF;
+
+        IF r.opened_on > last_close THEN
+            kept_ids := kept_ids || r.id;
+            last_close := COALESCE(r.closed_on, 'infinity');
+        END IF;
+    END LOOP;
+
+    UPDATE city_candidates SET keep = true WHERE id = ANY (kept_ids);
+END $$;
+
+INSERT INTO load_rejects (account_key, reason, raw_row)
+SELECT
+    c.account_key,
+    CASE WHEN k.account_key IS NULL THEN 'overlapping occupancy'
+         ELSE 'duplicate record'
+    END,
+    c.raw_row
+FROM city_candidates c
+LEFT JOIN (SELECT DISTINCT address_id, account_key
+           FROM city_candidates
+           WHERE keep) k
+  ON k.address_id = c.address_id
+ AND k.account_key = c.account_key
+WHERE NOT c.keep;
 
 INSERT INTO occupancies (
     address_id,
@@ -185,4 +259,5 @@ INSERT INTO occupancies (
     source
 )
 SELECT address_id, business_id, opened_on, closed_on, 'city'
-FROM city_candidates;
+FROM city_candidates
+WHERE keep;
