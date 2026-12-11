@@ -84,7 +84,7 @@ def search():
             WHERE b.name ILIKE %(pattern)s
             ORDER BY street, unit
             LIMIT 50
-        """, {"pattern": f"%{q}%"})
+        """, {"pattern": f"%{q.replace('%', r'\%').replace('_', r'\_')}%"})
     scores = curse_scores_for(r["id"] for r in results)
     for r in results:
         r["curse_score"] = scores.get(r["id"])

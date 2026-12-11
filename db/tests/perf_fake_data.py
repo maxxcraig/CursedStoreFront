@@ -46,7 +46,9 @@ def main():
                     continue
                 seen.add(row)
                 cp.write_row(row)
-        cur.execute("SELECT id FROM addresses WHERE id > 6 ORDER BY id")
+        cur.execute("SELECT COALESCE(MAX(id), 0) AS m FROM addresses")
+        max_addr_before = cur.fetchone()["m"]
+        cur.execute("SELECT id FROM addresses WHERE id > %s ORDER BY id", (max_addr_before,))
         addr_ids = [r["id"] for r in cur.fetchall()]
 
         # Each address gets 1 to 8 tenants in sequence with gaps between them.
@@ -68,7 +70,9 @@ def main():
         with cur.copy("COPY businesses (name, category_id) FROM STDIN") as cp:
             for _ in plan:
                 cp.write_row((f"{fake.last_name()} {random.choice(SUFFIXES)}", random.choice(cat_ids)))
-        cur.execute("SELECT id FROM businesses WHERE id > 11 ORDER BY id")
+        cur.execute("SELECT COALESCE(MAX(id), 0) AS m FROM businesses")
+        max_biz_before = cur.fetchone()["m"]
+        cur.execute("SELECT id FROM businesses WHERE id > %s ORDER BY id", (max_biz_before,))
         biz_ids = [r["id"] for r in cur.fetchall()]
 
         print(f"occupancies: {len(plan):,}")
