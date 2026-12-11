@@ -168,3 +168,55 @@ Most of the old time went to sending and drawing every row, which paging
 removes. Page 5000 is slower than page 1 because `OFFSET` makes Postgres keep
 the first 250,000 sorted rows instead of just the top 50. Both are under the
 one-second target.
+
+## Load test (issue 39)
+
+`db/tests/load_test.py` simulates 1, 10, 50 and 100 users for 60 seconds
+each. Every user requests pages back to back, picking at random between the
+home page, a search, the leaderboard and a random address page. City data
+loaded (380,774 addresses), Flask with `FLASK_DEBUG=0`, Postgres in Docker on
+a laptop. Raw numbers, per page, are in `docs/load_test/results.csv`; the chart
+is made by `db/tests/plot_load_test.py`.
+
+![Load test chart](load_test/load_test.png)
+
+We ran it three times, changing one thing each time:
+
+| Users | No pool: req/s · p95 · failed | Pool (10 connections) | Pool + `shm_size: 256mb` |
+|---:|---|---|---|
+| 1 | 3.0 · 0.58 s · 0% | 3.2 · 0.56 s · 0% | 3.3 · 0.55 s · 0% |
+| 10 | 11.2 · 1.9 s · 12% | 12.2 · 1.9 s · 14% | 11.7 · 1.9 s · 0% |
+| 50 | 13.8 · 5.0 s · 23% | 12.8 · 5.8 s · 15% | 11.3 · 7.4 s · 0% |
+| 100 | 12.3 · 5.9 s · **96%** | 13.2 · 10.8 s · 16% | 12.1 · 13.4 s · 0% |
+
+p95 is over successful requests only, so it flatters runs where many requests
+failed fast.
+
+**Where it breaks down.** Throughput stops growing at about 12 requests per
+second from 10 users on. After that, extra users just queue: at 100 users a
+request waits about 100 ÷ 12 ≈ 8 seconds, which matches the 8.7 s median. The
+limit is Postgres doing whole-table work on every request. The home page counts
+businesses for all 380k addresses to sort them, and the leaderboard does the
+same through the `curse_scores` view. Even the address page, about 0.1 s on its
+own, took 11 s at 100 users, because it waits behind those queries for a
+connection.
+
+**What the connection pool fixed.** Without it every query opens a new
+connection, so 100 users meant 100+ connections opening and closing at once,
+on top of the 100 incoming requests. At that level 96% of requests failed,
+almost instantly (which is why that run shows over 20,000 requests). The pool
+reuses at most 10 connections, and the failures at 100 users went away. It saved about 30 ms per request at 1
+user (the cost of opening a connection) but did not raise throughput, because
+the queries, not the connections, are the bottleneck.
+
+**The second failure: Docker's shared memory.** With the pool, about half of
+home page requests still failed from 10 users up. The Postgres log showed
+`could not resize shared memory segment ... No space left on device`. Postgres
+splits large aggregates across parallel workers that share memory through
+`/dev/shm`, and Docker gives a container only 64 MB of it. Setting
+`shm_size: 256mb` in `docker-compose.yml` brought failures to 0% at every level.
+
+**What would raise the ceiling.** Precomputing the per-address counts (the
+materialized `curse_scores_mv` from issue 31, and using it for the home page
+too) would turn the two slow pages into indexed lookups, which is where the
+remaining time goes.

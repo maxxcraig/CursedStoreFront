@@ -2,6 +2,9 @@ services:
   db:
     image: postgres:16
     container_name: cursed_db
+    # Postgres runs parallel query workers that share memory through /dev/shm.
+    # Docker's default is only 64 MB, which ran out under load (issue #39).
+    shm_size: 256mb
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
