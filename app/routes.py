@@ -5,10 +5,45 @@ from .db import query
 
 bp = Blueprint("main", __name__)
 
+# Curse score badges (issue #38). curse_score comes from curse_scores_mv
+# (008_curse_materialized.sql), the same stored scores the leaderboard reads:
+# closures in the last 10 years x 365 / average lifespan in days. One closure
+# with a one-year average lifespan scores 1.0.
+CURSED_AT = 3.0    # e.g. 3 closures averaging a year each, or 4 averaging 15 months
+AT_RISK_AT = 1.0   # about one closure a year
+
+
+@bp.app_context_processor
+def curse_thresholds():
+    """Make the thresholds available to every template, so the badges and the
+    explanation on each page always agree."""
+    return {"CURSED_AT": CURSED_AT, "AT_RISK_AT": AT_RISK_AT}
+
+
+def curse_scores_for(address_ids):
+    """Curse score for each of the given addresses, as {id: score}. Reads the
+    same stored scores as the leaderboard, so every page agrees."""
+    if not address_ids:
+        return {}
+    rows = query("SELECT id, curse_score FROM curse_scores_mv WHERE id = ANY(%s)",
+                 (list(address_ids),))
+    return {r["id"]: r["curse_score"] for r in rows}
+
+
+PER_PAGE = 50
+
 
 @bp.route("/")
 def index():
-    """Home page: every address with its turnover count and current tenant."""
+    """Home page: addresses with their turnover count and current tenant,
+    most turnover first, 50 per page (?page=N)."""
+    total = query("SELECT COUNT(*) AS n FROM addresses")[0]["n"]
+    last_page = max(1, -(-total // PER_PAGE))  # ceiling division
+
+    # Bad or out-of-range ?page= values fall back to the nearest real page
+    page = request.args.get("page", 1, type=int)
+    page = min(max(page, 1), last_page)
+
     addresses = query("""
         SELECT a.id, a.street, a.unit, a.zip,
                COUNT(o.id) AS occupancy_count,
@@ -17,9 +52,16 @@ def index():
         LEFT JOIN occupancies o ON o.address_id = a.id
         LEFT JOIN businesses  b ON b.id = o.business_id
         GROUP BY a.id
-        ORDER BY occupancy_count DESC, a.street
-    """)
-    return render_template("index.html", addresses=addresses)
+        ORDER BY occupancy_count DESC, a.street, a.id
+        LIMIT %(limit)s OFFSET %(offset)s
+    """, {"limit": PER_PAGE, "offset": (page - 1) * PER_PAGE})
+
+    scores = curse_scores_for(a["id"] for a in addresses)
+    for a in addresses:
+        a["curse_score"] = scores.get(a["id"])
+
+    return render_template("index.html", addresses=addresses, total=total,
+                           page=page, last_page=last_page, per_page=PER_PAGE)
 
 
 @bp.route("/search")
@@ -43,6 +85,9 @@ def search():
             ORDER BY street, unit
             LIMIT 50
         """, {"pattern": f"%{q}%"})
+    scores = curse_scores_for(r["id"] for r in results)
+    for r in results:
+        r["curse_score"] = scores.get(r["id"])
     return render_template("search.html", q=q, results=results)
 
 
@@ -72,6 +117,7 @@ def address_detail(address_id):
     if not rows:
         abort(404)
     address = rows[0]
+    address["curse_score"] = curse_scores_for([address_id]).get(address_id)
 
     # Oldest first, so the page reads like a timeline
     occupancies = query("""

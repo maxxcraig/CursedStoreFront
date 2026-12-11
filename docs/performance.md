@@ -151,3 +151,20 @@ row per tenant.
 
 So for this project normalization costs about 90 MB at 200k addresses and
 buys the constraints and cheap, safe edits. It doesn't buy read speed.
+
+## Home page pagination (issue 37)
+
+The home page now shows 50 addresses per page (`?page=N`) instead of every
+address at once. Times are for the whole request with the city data loaded,
+measured with `curl`, median of three runs.
+
+| Request | Median |
+|---|---:|
+| Before: `/` (every address) | 3.45 s |
+| After: `/` (page 1) | 0.36 s |
+| After: `/?page=5000` | 0.66 s |
+
+Most of the old time went to sending and drawing every row, which paging
+removes. Page 5000 is slower than page 1 because `OFFSET` makes Postgres keep
+the first 250,000 sorted rows instead of just the top 50. Both are under the
+one-second target.
