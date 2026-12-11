@@ -220,3 +220,54 @@ splits large aggregates across parallel workers that share memory through
 materialized `curse_scores_mv` from issue 31, and using it for the home page
 too) would turn the two slow pages into indexed lookups, which is where the
 remaining time goes.
+
+## Scaling experiment (Issue 2-18)
+
+Measured on a MacBook Air (M-series), Postgres 16 in Docker, default settings.
+Each timing is the median of 5 warm-cache runs. Chart: `docs/scaling.png`.
+
+| Query | 10k | 50k | 200k | 1M |
+|---|---:|---:|---:|---:|
+| address_history | 0.3 ms | 0.3 ms | 0.3 ms | 0.3 ms |
+| leaderboard_view | 11.8 ms | 55.1 ms | 177.7 ms | 945.1 ms |
+| leaderboard_mv | 0.3 ms | 0.2 ms | 0.3 ms | 0.3 ms |
+| search | 9.0 ms | 15.0 ms | 4.3 ms | 16.9 ms |
+| home_page | 17.4 ms | 109.4 ms | 430.5 ms | 2298.3 ms |
+
+### What grows with the data
+
+**home_page** scales roughly linearly with row count — it aggregates every
+occupancy for every address and then sorts the result. At 1M addresses
+(~2.75M occupancies) it takes 2.3 seconds, which is too slow for a page
+load. The fix is pagination or converting `curse_scores` to a materialized
+view so the home page reads precomputed rows instead of re-aggregating
+on every request.
+
+**leaderboard_view** (the plain `curse_scores` view) also scales linearly,
+reaching 945 ms at 1M rows. It performs the same full-table aggregate as
+the home page every time the leaderboard is requested.
+
+### What stays flat
+
+**address_history** is constant at 0.3 ms across all sizes. The btree index
+on `occupancies (address_id, opened_on)` turns this into a single index
+scan regardless of how large the table grows.
+
+**leaderboard_mv** is constant at ~0.3 ms. The materialized view
+(`curse_scores_mv`, added in migration 008) precomputes the scores at load
+time and indexes by `curse_score DESC`, so the leaderboard page is just a
+small index scan. Refreshing the view after a data load takes roughly the
+same time as one `leaderboard_view` query at that size — a one-time cost
+rather than a per-request one.
+
+**search** stays under 17 ms even at 1M rows. The trigram GIN indexes on
+`addresses.street` and `businesses.name` let each half of the UNION query
+use an index, keeping search fast regardless of table size. The variance
+across sizes (9 ms → 15 ms → 4 ms → 17 ms) reflects how many rows match
+`%ridge%` at each size, not a structural scaling problem.
+
+### Surprising result
+
+The materialized view makes the leaderboard **3,000× faster** at 1M rows
+(945 ms → 0.3 ms). At the city dataset size (~200k addresses) it is already
+a 600× improvement. This is the single highest-impact change available.
