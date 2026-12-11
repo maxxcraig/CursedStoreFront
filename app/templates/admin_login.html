@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Admin login · Cursed Storefronts{% endblock %}
+
+{% block content %}
+<h1 class="mb-3">Admin login</h1>
+<p class="text-muted">Admins can add, close and delete businesses on an address page.</p>
+
+<form method="post" action="{{ url_for('admin.login') }}" class="cs-card p-3" style="max-width: 420px;">
+  <input type="hidden" name="next" value="{{ next_url }}">
+  <label for="password" class="form-label">Password</label>
+  <input type="password" id="password" name="password" class="form-control mb-3" required autofocus>
+  <button type="submit" class="btn btn-dark">Log in</button>
+</form>
+{% endblock %}

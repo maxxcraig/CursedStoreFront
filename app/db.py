@@ -1,3 +1,4 @@
+import atexit
 import os
 import threading
 
@@ -48,6 +49,9 @@ def _get_pool():
                 kwargs={"row_factory": dict_row},
                 open=True,
             )
+            # Close the pool's background threads cleanly when the app stops,
+            # instead of the "cannot join thread" error on Ctrl+C.
+            atexit.register(_pool.close)
     return _pool
 
 
